@@ -170,17 +170,56 @@ CalTop is under active development. The [TAU Performance System](https://www.cs.
    ```sh
    make install PREFIX=$HOME/<installation_dir>
    ```
+   **Option C: Intel MKL PARDISO + PETSc (distributed solver for geometrically nonlinear analysis)**
 
+   This build adds a distributed linear solver for geometrically nonlinear (NLGEOM) cases. Each Newton step and adjoint solve is split over many MPI processes, which allows meshes too large for a single machine. It needs everything from Option B (Intel oneAPI with MKL), plus an MPI library and PETSc.
+
+   Install an MPI library (for example Open MPI or MPICH) that provides the compiler wrappers `mpicc` and `mpif90`.
+
+   Download and build PETSc with MUMPS and METIS, linked to the same MKL as Option B:
+
+   ```sh
+   git clone -b release https://gitlab.com/petsc/petsc.git
+   cd petsc
+   ./configure --with-cc=mpicc --with-cxx=0 --with-fc=mpif90 --with-debugging=0 \
+     --with-shared-libraries=1 --with-blaslapack-dir=<oneAPI_installation_path/intel/oneapi/mkl/year> \
+     --download-metis --download-parmetis --download-mumps --download-scalapack
+   make all
+   ```
+
+   At the end, `configure` prints two values, `PETSC_DIR` and `PETSC_ARCH`. Note them for the Makefile. CalTop has been tested with PETSc 3.26.
+
+   Navigate to the `PETSC_MAKE` directory and move the Makefile to `ROOT`. Edit the paths in the Makefile:
+
+   ```make
+   ARPACK_PATH = <ARPACK installation_dir>
+   PETSC_DIR   = <PETSc installation_dir>
+   PETSC_ARCH  = <PETSc arch printed by configure>
+   MKL_LIB     = <oneAPI_installation_path/intel/oneapi/mkl/year/lib/intel64>
+   MKL_INCLUDE = <oneAPI_installation_path/intel/oneapi/mkl/year/include>
+   ```
+
+   Then build and install as in step 5. The resulting `calTop.exe` runs every solver option (see Usage: calTop with geometric nonlinearity). 
+
+   
 ## Usage: calFilt
 
-`calFilt` assembles a density filter for CalTop. Set the number of OpenMP threads, then run it with the mesh filename stem, filter radius, and filter-kernel storage parameter:
+`calFilt` assembles the density filter used by CalTop. Set the number of OpenMP threads, then run it:
 
 ```sh
 export OMP_NUM_THREADS=N
-calFilt.exe -i <filename_without_extension> -r <filter_radius> -f <number_of_nonzeros_in_filter_kernel>
+calFilt.exe -i <filename_without_extension> -r <filter_radius> -f <number_of_nonzeros_in_filter_kernel> -Passive 0/1 -SU2_MESH True/False
 ```
 
-Choose `N` according to the CPUs allocated to the process.
+| Flag | Meaning |
+| --- | --- |
+| `-i` | mesh / input filename stem |
+| `-r` | filter radius |
+| `-f` | assumed number of nonzeros per row of the filter kernel |
+| `-Passive 0/1` | 1 excludes the passive elements listed in `skinElementList.nam` from the filter; 0 (default) includes them |
+| `-SU2_MESH True/False` | `True` reads the SU2 mesh in the current folder and writes the CalculiX mesh and `.nam` files first (existing `.nam` files are removed). Supported for linear tetrahedra only. Default `False`. |
+
+`calFilt` writes `row_ptr.bin`, `col_idx.bin`, `dval.bin`, `dsum.bin` and `dnnz.bin`, which `calTop` reads. Keep a copy: CalTop deletes some of them at the end of a run. Choose `N` according to the CPUs allocated to the process.
 
 ## Usage: calGeo
 
@@ -230,6 +269,51 @@ Here, `-p` sets the density penalization parameter. This mode evaluates the resp
 | `center_of_gravity_sens.csv` | Element center-of-gravity sensitivities |
 | `rhos.dat` | Filtered element densities |
 | `objectives.csv` | Compliance, volume fraction, center-of-gravity and aggregated p-norm stress values |
+
+## Usage: calTop with geometric nonlinearity (NLGEOM)
+
+A case with `*STEP, NLGEOM` in its input file runs a load-controlled Newton–Raphson analysis, followed by adjoint sensitivities. The environment variable `CALTOP_SOLVER` selects the linear solver for the Newton steps and the adjoints:
+
+| `CALTOP_SOLVER` | Solver | Build |
+| --- | --- | --- |
+| `nr` (default) | PARDISO direct factorization of each tangent matrix | B |
+| `nk` | Newton–Krylov: FGMRES, preconditioned by the last PARDISO factorization | B |
+| `bddc` | CG with PETSc's BDDC preconditioner, distributed over MPI ranks | C |
+
+Every run prints the selected solver, its tolerances, and all `CALTOP_*` variables at the start of the log.
+
+**Example (BDDC on 128 ranks):**
+
+```sh
+export CALTOP_SOLVER=bddc
+export CALTOP_BDDC_NP=128                                   # MPI ranks = subdomains
+export CALTOP_MPIEXEC="mpiexec -n 128 --bind-to core"       # Slurm: "srun -K -n 128 --cpu-bind=cores"
+export OMP_NUM_THREADS=32 NUMBER_OF_CPUS=32                 # threads for CalTop's own work on rank 0
+calTop.exe <filename_without_extension> -p 3 -r <filter_radius> --pexp 3 --sigmin <stress_limit> --sigrelax 1e-4 --cg_eval NO
+```
+`calTop.exe` relaunches itself under MPI. Rank 0 runs CalTop and owns subdomain 0; the other ranks are solver workers. The command line, and the FADO call, are the same as for a shared-memory run.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CALTOP_BDDC_NP` | 24 | number of MPI ranks (= subdomains) |
+| `CALTOP_MPIEXEC` | `mpiexec -n $CALTOP_BDDC_NP --bind-to core` | launcher; the rank count must match `CALTOP_BDDC_NP` |
+| `CALTOP_BDDC_TOL` | 1e-3 | relative CG tolerance, Newton solves |
+| `CALTOP_BDDC_TOL_ADJ` | 1e-5 | relative CG tolerance, adjoint solves |
+| `CALTOP_BDDC_REBUILD` | 150 | a Newton solve that needs more CG iterations triggers a preconditioner rebuild at the next Newton iteration (0 = never during Newton). The preconditioner is always rebuilt once before the adjoints. |
+| `CALTOP_BDDC_OPTS` | | extra PETSc options, e.g. `-ksp_monitor`, `-log_view` |
+| `CALTOP_BDDC_PROFILE=1` | off | print the coarse-problem size and a per-rank set-up table |
+| `CALTOP_PARDISO_PERM_DIR` | | (`nr`, `nk`) folder in which PARDISO's fill-reducing ordering is saved and reused across optimization iterations |
+
+**Other `calTop` flags:**
+- `-r <filter_radius>` and `-f <filter_nnz>` set the density filter.
+- `--pexp` (P-norm exponent), `--sigmin` (stress limit) and `--sigrelax` (stress relaxation) set the stress aggregation.
+- `--cg_eval YES/NO` turns the center-of-gravity evaluation on or off.
+
+**Notes:**
+- Rule of thumb for subdomain size: about 8,000 C3D10 elements per subdomain. On a 0.5M-element wing, run time is shortest at 128–256 subdomains.
+- On Slingshot networks with more than about 64 ranks per node, also set `export FI_CXI_RX_MATCH_MODE=hybrid`.
+- The run directory needs the input file, `density.dat`, `skinElementList.nam` (passive skin elements, if any) and the filter files from `calFilt`.
+
 
 ## Coupled aeroelastic workflow
 
