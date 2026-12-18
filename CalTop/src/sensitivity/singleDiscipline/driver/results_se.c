@@ -174,7 +174,7 @@ void results_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,ITG *ne,
 	NNEW(nebpar,ITG,num_cpus);
 	elementcpuload(neapar,nebpar,ne,ipkon,&num_cpus);
 	
-	NNEW(fn01,double,num_cpus*mt**nkon);
+	NNEW(fn01,double,(long long)num_cpus*mt**nkon);
 	
 	co1=co;kon1=kon;ipkon1=ipkon;lakon1=lakon;ne1=ne;v1=v;
 	stx1=stx;elcon1=elcon;nelcon1=nelcon;rhcon1=rhcon;
@@ -213,7 +213,7 @@ void results_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,ITG *ne,
 	}
 	for(i=0;i<mt**nkon;i++){
 	    for(j=1;j<num_cpus;j++){
-		fn0[i]+=fn01[i+j*mt**nkon];
+		fn0[i]+=fn01[i+(long long)j*mt**nkon];
 	    }
 	}
 	
@@ -238,7 +238,10 @@ void results_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,ITG *ne,
         /* calculate a delta in the orientation
            in case the material orientation is the design variable */
 	
-	if(*icoordinate!=1){
+	/* orientation design variables only: CalTop's density variables have no
+	   orientations (norien=0, orab has zero length), and indexing orab here
+	   would read/write far outside it */
+	if((*icoordinate!=1)&&(*norien>0)){
 	    iorien=(idesvar-1)/3;
 	    
 	    /* save nominal orientation */
@@ -301,7 +304,7 @@ void results_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,ITG *ne,
         /* restoring the nominal orientation (in case the design variables
            are the orientations */
 	
-	if(*icoordinate!=1){
+	if((*icoordinate!=1)&&(*norien>0)){
 	    if(idesvar>0){
 		memcpy(&orab[7*iorien],&orabsav[0],sizeof(double)*7);
 	    }
@@ -320,14 +323,15 @@ void results_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,ITG *ne,
 
 void *resultsmechmt_se(ITG *i){
 
-    ITG indexfn0,indexdfn,nea,neb;
+    long long indexfn0,indexdfn;
+    ITG nea,neb;
 
     if(idesvar1==0){
-	indexfn0=*i*mt1**nkon1;
+	indexfn0=(long long)*i*mt1**nkon1;
 	indexdfn=0;
     }else{
 	indexfn0=0;
-	indexdfn=*i*mt1**nk1;
+	indexdfn=(long long)*i*mt1**nk1;
     }
 
 /*    nedelta=(ITG)floor(*ne1/(double)num_cpus);

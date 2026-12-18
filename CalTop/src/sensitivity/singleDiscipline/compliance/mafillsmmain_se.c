@@ -166,12 +166,12 @@ void mafillsmmain_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,
     if(!*cyclicsymmetry)
     {
 	    NNEW(dfl1,double,num_cpus*60*20);
-	    NNEW(df1,double,num_cpus**nzss);
+	    NNEW(df1,double,(long long)num_cpus**nzss);
     }
     else
     {
 	    NNEW(dfl1,double,num_cpus*120*20);
-	    NNEW(df1,double,num_cpus*2**nzss);
+	    NNEW(df1,double,(long long)num_cpus*2**nzss);
     }
 
     /* allocating memory for nmethod; if the Jacobian determinant
@@ -278,7 +278,7 @@ void mafillsmmain_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,
         {
 	        for(j=1;j<num_cpus;j++)
             {
-		        df[i]+=df1[i+j**nzss];
+		        df[i]+=df1[i+(long long)j**nzss];
 	        }
 	    }
     }
@@ -293,7 +293,7 @@ void mafillsmmain_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,
         {
 	        for(j=1;j<num_cpus;j++)
             {
-		        df[i]+=df1[i+j*2**nzss];
+		        df[i]+=df1[i+(long long)j*2**nzss];
 	        }
 	    }
     }
@@ -309,17 +309,18 @@ void mafillsmmain_se(double *co,ITG *nk,ITG *kon,ITG *ipkon,char *lakon,
 
 void *mafillsmsemt(ITG *i)
 {
-    ITG indexdf,indexdfl,nea,neb;
+    long long indexdf;
+    ITG indexdfl,nea,neb;
 
     if(!*cyclicsymmetry1)
     {
-	    indexdf=*i**nzss1;
+	    indexdf=(long long)*i**nzss1;
 	    indexdfl=*i*60*20;
         //	indexdfl=*i*60**ndesi1;
     }
     else
     {
-	    indexdf=*i*2**nzss1;
+	    indexdf=(long long)*i*2**nzss1;
 	    indexdfl=*i*120*20;
         //	indexdfl=*i*120**ndesi1;
     }
