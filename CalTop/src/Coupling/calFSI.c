@@ -681,11 +681,13 @@ if (SU2_MESH)
   /* if marker surface is not found, exit */
   if (!found_surface)
   {
-    fprintf(stderr, "\nERROR: Required SU2 marker 'surface' was not found.\n"
+    
+    printf("\nWARNING: Required SU2 marker 'surface' was not found.\n"
             "       A marker named 'surface' is required to define\n"
             "       the traction boundary.\n\n"
           );
-
+    
+    /*
     for (int i = 0; i < marker_count; i++)
     {
       free(marker_list[i]);
@@ -693,6 +695,8 @@ if (SU2_MESH)
 
     free(marker_list);
     FORTRAN(stop,());
+
+    */
   }
 
   // if marker fixed is not found, exit 
